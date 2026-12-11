@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.9a1](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/tree/1.3.9a1) (2026-12-11)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/compare/1.3.8a4...1.3.9a1)
+
+**Merged pull requests:**
+
+- fix: restart the user service of core\_service\_user when running as root [\#77](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/pull/77) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.3.8a4](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/tree/1.3.8a4) (2026-09-26)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/compare/1.3.8a3...1.3.8a4)
