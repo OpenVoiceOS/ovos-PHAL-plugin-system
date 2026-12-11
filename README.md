@@ -24,6 +24,20 @@ This plugin can run as an admin plugin. An admin plugin runs as root. To enable 
 
 If you omit this config, the plugin runs as the regular user. In that case, you need a polkit policy that allows `systemctl` without `sudo`. This policy is not yet implemented.
 
+### Restarting the core service
+
+The `system.mycroft.service.restart` event restarts the service in `core_service` (default `ovos.service`). Set these keys in the plugin config:
+
+```javascript
+{"PHAL": {"admin": {"ovos-PHAL-plugin-system": {
+    "enabled": true,
+    "core_service": "hivemind-satellite.service",
+    "core_service_user": "ovos"
+}}}}
+```
+
+As an admin plugin (root), the plugin restarts the user service of `core_service_user` with `systemctl --user --machine=<user>@.host restart <service>`. If you omit the key, the plugin uses `SUDO_USER`. If the user service restart fails, the plugin tries a system service of the same name. If both fail, the plugin emits `system.mycroft.service.restart.failed` and shows a "Restart failed" message in the GUI. As a regular user, the plugin restarts the user service of the current user.
+
 ## Usage
 
 The plugin listens for these bus events and reacts to each one:
