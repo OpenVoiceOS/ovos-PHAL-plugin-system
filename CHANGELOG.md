@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.9a2](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/tree/1.3.9a2) (2026-12-22)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/compare/1.3.9a1...1.3.9a2)
+
+**Merged pull requests:**
+
+- test: keep the factory reset test away from the real config [\#79](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/pull/79) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.3.9a1](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/tree/1.3.9a1) (2026-12-11)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/compare/1.3.8a4...1.3.9a1)
