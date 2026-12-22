@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.10a1](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/tree/1.3.10a1) (2026-12-22)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/compare/1.3.9a2...1.3.10a1)
+
+**Merged pull requests:**
+
+- fix: accept ovos-plugin-manager 3 [\#80](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/pull/80) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.3.9a2](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/tree/1.3.9a2) (2026-12-22)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/compare/1.3.9a1...1.3.9a2)
