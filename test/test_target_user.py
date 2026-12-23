@@ -1,0 +1,157 @@
+"""Root acts for another user on that user's folders, with that user's identity.
+
+No test needs root. The plugin is told that it runs as root, the child process it
+would start is captured, and the captured command is then run for real without the
+identity arguments, with the scratch home it was given.
+"""
+import json
+import os
+import pwd
+import subprocess
+import tempfile
+import unittest
+from os.path import exists, join
+from unittest.mock import MagicMock, patch
+
+from ovos_bus_client.message import Message
+
+from .conftest import SCRATCH
+
+import ovos_PHAL_plugin_system as mod
+
+MOD = "ovos_PHAL_plugin_system"
+REAL_RUN = subprocess.run
+CONFIGS = (".config/mycroft/mycroft.conf", ".config/mycroft/runtime.conf",
+           ".config/mycroft/web_cache.json", ".mycroft/mycroft.conf")
+
+
+def touch(path, text="{}"):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+    return path
+
+
+class TargetUserCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=SCRATCH)
+        self.addCleanup(tmp.cleanup)
+        self.home = join(tmp.name, "alice")
+        self.outside = touch(join(tmp.name, "outside", "keep.txt"), "keep")
+        os.makedirs(self.home)
+        self.user = pwd.struct_passwd(
+            ("alice", "x", 4242, 4343, "", self.home, "/bin/sh"))
+        self.plugin = mod.SystemEventsPlugin.__new__(mod.SystemEventsPlugin)
+        self.plugin.bus = MagicMock()
+        self.plugin.gui = MagicMock()
+        self.plugin.config = {"core_service_user": "alice"}
+        self.plugin.factory_reset_plugs = []
+        self.children = []
+
+    def run_child(self, args, **kwargs):
+        self.children.append((args, kwargs))
+        kwargs = {k: v for k, v in kwargs.items()
+                  if k not in ("user", "group", "extra_groups")}
+        return REAL_RUN(args, **kwargs)
+
+    def as_root(self, handler, data):
+        with patch(f"{MOD}.os.geteuid", return_value=0), \
+                patch(f"{MOD}.pwd.getpwnam", return_value=self.user), \
+                patch(f"{MOD}.os.getgrouplist", return_value=[4343, 29]), \
+                patch(f"{MOD}.subprocess.run", side_effect=self.run_child):
+            handler(Message("x", data))
+
+    def emitted(self):
+        return [c.args[0] for c in self.plugin.bus.emit.call_args_list]
+
+    def reset(self):
+        self.as_root(self.plugin.handle_factory_reset_request,
+                     {"reset_hardware": False, "script": False,
+                      "reboot": False})
+
+
+class TestFactoryResetForUser(TargetUserCase):
+    def test_child_has_the_identity_and_home_of_the_user(self):
+        self.reset()
+        self.assertEqual(len(self.children), 1)
+        kwargs = self.children[0][1]
+        self.assertEqual((kwargs["user"], kwargs["group"],
+                          kwargs["extra_groups"]), (4242, 4343, [4343, 29]))
+        self.assertEqual(kwargs["env"]["HOME"], self.home)
+        self.assertEqual([k for k in kwargs["env"] if k.startswith("XDG_")], [])
+
+    def test_wipes_the_folders_of_the_user_and_not_those_of_root(self):
+        wiped = [touch(join(self.home, p)) for p in CONFIGS + (
+            ".cache/mycroft/a", ".local/share/mycroft/b",
+            ".local/state/mycroft/c",
+            ".local/share/json_database/ovos_oauth.json")]
+        roots = [touch(mod.USER_CONFIG),
+                 touch(join(os.environ["XDG_CACHE_HOME"], "mycroft", "a"))]
+        self.addCleanup(lambda: [os.remove(p) for p in roots if exists(p)])
+        self.reset()
+        self.assertEqual([p for p in wiped if exists(p)], [])
+        self.assertEqual([p for p in roots if not exists(p)], [])
+
+    def test_links_to_files_outside_leave_those_files(self):
+        folder = os.path.dirname(self.outside)
+        os.makedirs(join(self.home, ".cache"))
+        os.symlink(folder, join(self.home, ".cache", "mycroft"))
+        os.makedirs(join(self.home, ".config", "mycroft"))
+        os.symlink(self.outside, join(self.home, CONFIGS[0]))
+        self.reset()
+        self.assertEqual(len(self.children), 1)
+        with open(self.outside) as f:
+            self.assertEqual(f.read(), "keep")
+
+    def test_unknown_user_wipes_nothing(self):
+        root_file = touch(mod.USER_CONFIG)
+        self.addCleanup(lambda: exists(root_file) and os.remove(root_file))
+        with patch(f"{MOD}.os.geteuid", return_value=0), \
+                patch(f"{MOD}.pwd.getpwnam", side_effect=KeyError), \
+                patch(f"{MOD}.subprocess.run") as run:
+            self.plugin.handle_factory_reset_request(Message("x", {
+                "reset_hardware": False, "script": False, "reboot": False}))
+        run.assert_not_called()
+        self.assertTrue(exists(root_file))
+
+
+class TestLanguageForUser(TargetUserCase):
+    def test_changes_the_language_of_the_user(self):
+        root_existed = exists(mod.USER_CONFIG)
+        self.as_root(self.plugin.handle_configure_language_request,
+                     {"language_code": "pt_PT"})
+        with open(join(self.home, CONFIGS[0])) as f:
+            self.assertEqual(json.load(f)["lang"], "pt-pt")
+        with open(join(self.home, ".bash_profile")) as f:
+            self.assertEqual(f.read(), "export LANG=pt_PT\n")
+        self.assertEqual(exists(mod.USER_CONFIG), root_existed)
+        sent = {m.msg_type: m.data for m in self.emitted()}
+        self.assertEqual(sent["configuration.patch"],
+                         {"config": {"lang": "pt-pt"}})
+        self.assertEqual(sent["system.configure.language.complete"],
+                         {"lang": "pt-pt"})
+
+    def test_a_failed_child_is_not_reported_complete(self):
+        with patch(f"{MOD}.os.geteuid", return_value=0), \
+                patch(f"{MOD}.pwd.getpwnam", return_value=self.user), \
+                patch(f"{MOD}.os.getgrouplist", return_value=[4343]), \
+                patch(f"{MOD}.subprocess.run",
+                      return_value=MagicMock(returncode=1)):
+            self.plugin.handle_configure_language_request(
+                Message("x", {"language_code": "pt_PT"}))
+        self.assertEqual([m.msg_type for m in self.emitted()], [])
+
+
+class TestAsTheUser(TargetUserCase):
+    @patch(f"{MOD}.subprocess.run")
+    @patch(f"{MOD}.os.geteuid", return_value=4242)
+    def test_no_child_process(self, _, run):
+        self.plugin.handle_factory_reset_request(Message("x", {
+            "wipe_cache": False, "wipe_data": False, "wipe_logs": False,
+            "wipe_configs": False, "reset_hardware": False, "script": False,
+            "reboot": False}))
+        run.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
