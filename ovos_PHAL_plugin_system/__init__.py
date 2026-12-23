@@ -1,6 +1,9 @@
+import json
 import os
+import pwd
 import shutil
 import subprocess
+import sys
 from os.path import dirname, join, expanduser
 from threading import Event
 
@@ -19,6 +22,71 @@ from ovos_utils.process_utils import RuntimeRequirements
 from ovos_utils.system import is_process_running, check_service_active, \
     restart_service
 from ovos_utils.xdg_utils import xdg_state_home, xdg_cache_home, xdg_data_home
+
+
+def wipe_user_files(data: dict):
+    """Delete the cache, data, logs and configs of the user this process is."""
+    wipe_cache = data.get("wipe_cache", True)
+    if wipe_cache:
+        p = f"{xdg_cache_home()}/{get_xdg_base()}"
+        if os.path.isdir(p):
+            shutil.rmtree(p, ignore_errors=True)
+
+    wipe_data = data.get("wipe_data", True)
+    if wipe_data:
+        p = f"{xdg_data_home()}/{get_xdg_base()}"
+        if os.path.isdir(p):
+            shutil.rmtree(p, ignore_errors=True)
+
+        # misc json databases from offline/personal backend
+        for j in ["ovos_device_info",
+                  "ovos_oauth",
+                  "ovos_oauth_apps",
+                  "ovos_devices",
+                  "ovos_metrics",
+                  "ovos_preferences",
+                  "ovos_skills_meta"]:
+            p = JsonStorageXDG(j).path
+            if os.path.isfile(p):
+                os.remove(p)
+        for j in ["ovos_metrics",
+                  "ovos_utterances",
+                  "ovos_wakewords"]:
+            p = JsonDatabaseXDG(j).db.path
+            if os.path.isfile(p):
+                os.remove(p)
+
+    wipe_logs = data.get("wipe_logs", True)
+    if wipe_logs:
+        p = f"{xdg_state_home()}/{get_xdg_base()}"
+        if os.path.isdir(p):
+            shutil.rmtree(p, ignore_errors=True)
+
+    wipe_cfg = data.get("wipe_configs", True)
+    if wipe_cfg:
+        # pre-XDG config location, kept for devices upgraded from old
+        # releases; ovos_config.locations.OLD_USER_CONFIG is deprecated
+        # so we reproduce its definition locally instead of importing it
+        old_user_config = join(expanduser('~'), '.' + get_xdg_base(),
+                               get_config_filename())
+        if os.path.isfile(old_user_config):
+            os.remove(old_user_config)
+        if os.path.isfile(USER_CONFIG):
+            os.remove(USER_CONFIG)
+        # runtime changes OVOS itself made at runtime (ovos-config#194)
+        if os.path.isfile(ASSISTANT_CONFIG):
+            os.remove(ASSISTANT_CONFIG)
+        # stale remote config cache from the deprecated web_cache stack
+        if os.path.isfile(WEB_CONFIG_CACHE):
+            os.remove(WEB_CONFIG_CACHE)
+
+
+def write_user_language(language_code: str):
+    """Set the language of the user this process is."""
+    with open(f"{os.environ['HOME']}/.bash_profile",
+              "w") as bash_profile_file:
+        bash_profile_file.write(f"export LANG={language_code}\n")
+    update_mycroft_config({"lang": language_code.lower().replace("_", "-")})
 
 
 class SystemEventsValidator(PHALValidator):
@@ -88,6 +156,43 @@ class SystemEventsPlugin(PHALPlugin):
             return True
         return external_requested or False
 
+    def _target_user(self):
+        """The user to act for when this process is root.
+
+        None: act as this process. False: the configured user does not exist.
+        """
+        name = self.config.get("core_service_user")
+        if not name or os.geteuid() != 0:
+            return None
+        try:
+            user = pwd.getpwnam(name)
+        except KeyError:
+            LOG.error(f"core_service_user '{name}' does not exist")
+            return False
+        return user if user.pw_uid else None
+
+    @staticmethod
+    def _run_as(user, action: str, data) -> bool:
+        """Run an action of this package in a child that is that user.
+
+        The child has the identity of the user, so a link in the user's folders
+        reaches nothing the user cannot, and new files belong to the user.
+        """
+        env = {"HOME": user.pw_dir, "USER": user.pw_name,
+               "LOGNAME": user.pw_name, "PATH": "/usr/local/bin:/usr/bin:/bin"}
+        env.update({k: os.environ[k] for k in
+                    ("OVOS_CONFIG_BASE_FOLDER", "OVOS_CONFIG_FILENAME")
+                    if k in os.environ})
+        result = subprocess.run(
+            [sys.executable, "-I", "-m", "ovos_PHAL_plugin_system",
+             action, json.dumps(data)],
+            user=user.pw_uid, group=user.pw_gid,
+            extra_groups=os.getgrouplist(user.pw_name, user.pw_gid),
+            env=env, cwd="/")
+        if result.returncode != 0:
+            LOG.error(f"'{action}' as {user.pw_name} failed")
+        return result.returncode == 0
+
     def handle_reset_register(self, message: Message):
         if not message.data.get("skill_id"):
             LOG.warning(f"Got registration request without a `skill_id`: "
@@ -107,59 +212,11 @@ class SystemEventsPlugin(PHALPlugin):
         self.bus.emit(message.forward("system.factory.reset.start"))
         self.bus.emit(message.forward("system.factory.reset.ping"))
 
-        wipe_cache = message.data.get("wipe_cache", True)
-        if wipe_cache:
-            p = f"{xdg_cache_home()}/{get_xdg_base()}"
-            if os.path.isdir(p):
-                shutil.rmtree(p, ignore_errors=True)
-
-        wipe_data = message.data.get("wipe_data", True)
-        if wipe_data:
-            p = f"{xdg_data_home()}/{get_xdg_base()}"
-            if os.path.isdir(p):
-                shutil.rmtree(p, ignore_errors=True)
-
-            # misc json databases from offline/personal backend
-            for j in ["ovos_device_info",
-                      "ovos_oauth",
-                      "ovos_oauth_apps",
-                      "ovos_devices",
-                      "ovos_metrics",
-                      "ovos_preferences",
-                      "ovos_skills_meta"]:
-                p = JsonStorageXDG(j).path
-                if os.path.isfile(p):
-                    os.remove(p)
-            for j in ["ovos_metrics",
-                      "ovos_utterances",
-                      "ovos_wakewords"]:
-                p = JsonDatabaseXDG(j).db.path
-                if os.path.isfile(p):
-                    os.remove(p)
-
-        wipe_logs = message.data.get("wipe_logs", True)
-        if wipe_logs:
-            p = f"{xdg_state_home()}/{get_xdg_base()}"
-            if os.path.isdir(p):
-                shutil.rmtree(p, ignore_errors=True)
-
-        wipe_cfg = message.data.get("wipe_configs", True)
-        if wipe_cfg:
-            # pre-XDG config location, kept for devices upgraded from old
-            # releases; ovos_config.locations.OLD_USER_CONFIG is deprecated
-            # so we reproduce its definition locally instead of importing it
-            old_user_config = join(expanduser('~'), '.' + get_xdg_base(),
-                                   get_config_filename())
-            if os.path.isfile(old_user_config):
-                os.remove(old_user_config)
-            if os.path.isfile(USER_CONFIG):
-                os.remove(USER_CONFIG)
-            # runtime changes OVOS itself made at runtime (ovos-config#194)
-            if os.path.isfile(ASSISTANT_CONFIG):
-                os.remove(ASSISTANT_CONFIG)
-            # stale remote config cache from the deprecated web_cache stack
-            if os.path.isfile(WEB_CONFIG_CACHE):
-                os.remove(WEB_CONFIG_CACHE)
+        user = self._target_user()
+        if user is None:
+            wipe_user_files(message.data)
+        elif user:
+            self._run_as(user, "wipe", message.data)
 
         LOG.debug("Data reset completed")
 
@@ -270,13 +327,19 @@ class SystemEventsPlugin(PHALPlugin):
 
     def handle_configure_language_request(self, message: Message):
         language_code = message.data.get('language_code', "en_US")
-        with open(f"{os.environ['HOME']}/.bash_profile",
-                  "w") as bash_profile_file:
-            bash_profile_file.write(f"export LANG={language_code}\n")
+        user = self._target_user()
+        if user is False:
+            return
+        if user and not self._run_as(user, "language", language_code):
+            return
+        if not user:
+            write_user_language(language_code)
 
         language_code = language_code.lower().replace("_", "-")
         set_default_lang(language_code)
-        update_mycroft_config({"lang": language_code}, bus=self.bus)
+        # tell the Configuration objects on the bus
+        self.bus.emit(Message("configuration.patch",
+                              {"config": {"lang": language_code}}))
 
         # NOTE: this one defaults to False
         # it is usually part of other groups of actions that may

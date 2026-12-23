@@ -38,6 +38,10 @@ The `system.mycroft.service.restart` event restarts the service in `core_service
 
 As an admin plugin (root), the plugin restarts the user service of `core_service_user` with `systemctl --user --machine=<user>@.host restart <service>`. If you omit the key, the plugin uses `SUDO_USER`. If the user service restart fails, the plugin tries a system service of the same name. If both fail, the plugin emits `system.mycroft.service.restart.failed` and shows a "Restart failed" message in the GUI. As a regular user, the plugin restarts the user service of the current user.
 
+### Acting for a user as root
+
+As an admin plugin, the plugin runs with root's folders. When `core_service_user` names another user, a factory reset and a language change (`system.configure.language`) act on that user's config, data, cache and state folders, in the XDG default places below the home. They run in a child process with the uid, gid and groups of that user. An unknown user name leaves all files in place and logs an error. Without the key, both act on the folders of the process.
+
 ## Usage
 
 The plugin listens for these bus events and reacts to each one:

@@ -56,7 +56,7 @@ class TargetUserCase(unittest.TestCase):
 
     def as_root(self, handler, data):
         with patch(f"{MOD}.os.geteuid", return_value=0), \
-                patch(f"{MOD}.pwd.getpwnam", return_value=self.user), \
+                patch("pwd.getpwnam", return_value=self.user), \
                 patch(f"{MOD}.os.getgrouplist", return_value=[4343, 29]), \
                 patch(f"{MOD}.subprocess.run", side_effect=self.run_child):
             handler(Message("x", data))
@@ -107,7 +107,7 @@ class TestFactoryResetForUser(TargetUserCase):
         root_file = touch(mod.USER_CONFIG)
         self.addCleanup(lambda: exists(root_file) and os.remove(root_file))
         with patch(f"{MOD}.os.geteuid", return_value=0), \
-                patch(f"{MOD}.pwd.getpwnam", side_effect=KeyError), \
+                patch("pwd.getpwnam", side_effect=KeyError), \
                 patch(f"{MOD}.subprocess.run") as run:
             self.plugin.handle_factory_reset_request(Message("x", {
                 "reset_hardware": False, "script": False, "reboot": False}))
@@ -133,7 +133,7 @@ class TestLanguageForUser(TargetUserCase):
 
     def test_a_failed_child_is_not_reported_complete(self):
         with patch(f"{MOD}.os.geteuid", return_value=0), \
-                patch(f"{MOD}.pwd.getpwnam", return_value=self.user), \
+                patch("pwd.getpwnam", return_value=self.user), \
                 patch(f"{MOD}.os.getgrouplist", return_value=[4343]), \
                 patch(f"{MOD}.subprocess.run",
                       return_value=MagicMock(returncode=1)):
