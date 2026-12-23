@@ -84,7 +84,7 @@ class TestFactoryResetForUser(TargetUserCase):
         wiped = [touch(join(self.home, p)) for p in CONFIGS + (
             ".cache/mycroft/a", ".local/share/mycroft/b",
             ".local/state/mycroft/c",
-            ".local/share/json_database/ovos_oauth.json")]
+            ".cache/json_database/ovos_oauth.json")]
         roots = [touch(mod.USER_CONFIG),
                  touch(join(os.environ["XDG_CACHE_HOME"], "mycroft", "a"))]
         self.addCleanup(lambda: [os.remove(p) for p in roots if exists(p)])
