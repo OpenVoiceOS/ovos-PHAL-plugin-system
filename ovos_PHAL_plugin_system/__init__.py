@@ -1,6 +1,7 @@
 import json
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -24,19 +25,41 @@ from ovos_utils.system import is_process_running, check_service_active, \
 from ovos_utils.xdg_utils import xdg_state_home, xdg_cache_home, xdg_data_home
 
 
-def wipe_user_files(data: dict):
-    """Delete the cache, data, logs and configs of the user this process is."""
+# a line that only assigns LANG, not one that sets it for a single command
+LANG_LINE = re.compile(r"\s*(export\s+)?LANG=\S*\s*(#.*)?$")
+# pt, pt_PT, pt-PT, pt_PT.UTF-8, ca_ES@valencia
+LANGUAGE_TAG = re.compile(
+    r"[A-Za-z]{2,3}([_-][A-Za-z0-9]{2,8})*(\.[A-Za-z0-9-]+)?(@[A-Za-z]+)?")
+CHILD_TIMEOUT = 300
+
+
+def wipe_user_files(data: dict) -> bool:
+    """Delete the cache, data, logs and configs of the user this process is.
+
+    False when something stays that should be gone.
+    """
+    failed = []
+
+    def rmtree(path):
+        shutil.rmtree(path, onerror=lambda _, name, __: failed.append(name))
+
+    def remove(path):
+        try:
+            os.remove(path)
+        except OSError:
+            failed.append(path)
+
     wipe_cache = data.get("wipe_cache", True)
     if wipe_cache:
         p = f"{xdg_cache_home()}/{get_xdg_base()}"
         if os.path.isdir(p):
-            shutil.rmtree(p, ignore_errors=True)
+            rmtree(p)
 
     wipe_data = data.get("wipe_data", True)
     if wipe_data:
         p = f"{xdg_data_home()}/{get_xdg_base()}"
         if os.path.isdir(p):
-            shutil.rmtree(p, ignore_errors=True)
+            rmtree(p)
 
         # misc json databases from offline/personal backend
         for j in ["ovos_device_info",
@@ -48,19 +71,19 @@ def wipe_user_files(data: dict):
                   "ovos_skills_meta"]:
             p = JsonStorageXDG(j).path
             if os.path.isfile(p):
-                os.remove(p)
+                remove(p)
         for j in ["ovos_metrics",
                   "ovos_utterances",
                   "ovos_wakewords"]:
             p = JsonDatabaseXDG(j).db.path
             if os.path.isfile(p):
-                os.remove(p)
+                remove(p)
 
     wipe_logs = data.get("wipe_logs", True)
     if wipe_logs:
         p = f"{xdg_state_home()}/{get_xdg_base()}"
         if os.path.isdir(p):
-            shutil.rmtree(p, ignore_errors=True)
+            rmtree(p)
 
     wipe_cfg = data.get("wipe_configs", True)
     if wipe_cfg:
@@ -70,23 +93,46 @@ def wipe_user_files(data: dict):
         old_user_config = join(expanduser('~'), '.' + get_xdg_base(),
                                get_config_filename())
         if os.path.isfile(old_user_config):
-            os.remove(old_user_config)
+            remove(old_user_config)
         if os.path.isfile(USER_CONFIG):
-            os.remove(USER_CONFIG)
+            remove(USER_CONFIG)
         # runtime changes OVOS itself made at runtime (ovos-config#194)
         if os.path.isfile(ASSISTANT_CONFIG):
-            os.remove(ASSISTANT_CONFIG)
+            remove(ASSISTANT_CONFIG)
         # stale remote config cache from the deprecated web_cache stack
         if os.path.isfile(WEB_CONFIG_CACHE):
-            os.remove(WEB_CONFIG_CACHE)
+            remove(WEB_CONFIG_CACHE)
+
+    if failed:
+        LOG.error(f"Could not delete: {', '.join(failed)}")
+    return not failed
 
 
-def write_user_language(language_code: str):
-    """Set the language of the user this process is."""
-    with open(f"{os.environ['HOME']}/.bash_profile",
-              "w") as bash_profile_file:
-        bash_profile_file.write(f"export LANG={language_code}\n")
-    update_mycroft_config({"lang": language_code.lower().replace("_", "-")})
+def write_user_language(language_code: str) -> bool:
+    """Set the language of the user this process is.
+
+    Only the LANG line of the profile changes.
+    """
+    path = f"{os.environ['HOME']}/.bash_profile"
+    lines = []
+    if os.path.isfile(path):
+        with open(path, errors="surrogateescape") as profile:
+            lines = profile.read().splitlines(keepends=True)
+    new = f"export LANG={language_code}"
+    found = False
+    for i, line in enumerate(lines):
+        if LANG_LINE.match(line.rstrip("\n")):
+            lines[i] = new + ("\n" if line.endswith("\n") else "")
+            found = True
+    if not found:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.append(new + "\n")
+    with open(path, "w", errors="surrogateescape") as profile:
+        profile.write("".join(lines))
+    lang = language_code.split(".")[0].split("@")[0]
+    update_mycroft_config({"lang": lang.lower().replace("_", "-")})
+    return True
 
 
 class SystemEventsValidator(PHALValidator):
@@ -183,15 +229,19 @@ class SystemEventsPlugin(PHALPlugin):
         env.update({k: os.environ[k] for k in
                     ("OVOS_CONFIG_BASE_FOLDER", "OVOS_CONFIG_FILENAME")
                     if k in os.environ})
-        result = subprocess.run(
-            [sys.executable, "-I", "-m", "ovos_PHAL_plugin_system",
-             action, json.dumps(data)],
-            user=user.pw_uid, group=user.pw_gid,
-            extra_groups=os.getgrouplist(user.pw_name, user.pw_gid),
-            env=env, cwd="/")
-        if result.returncode != 0:
+        try:
+            done = subprocess.run(
+                [sys.executable, "-I", "-m", "ovos_PHAL_plugin_system",
+                 action, json.dumps(data)],
+                user=user.pw_uid, group=user.pw_gid,
+                extra_groups=os.getgrouplist(user.pw_name, user.pw_gid),
+                env=env, cwd="/", timeout=CHILD_TIMEOUT).returncode == 0
+        except (OSError, subprocess.SubprocessError) as e:
+            LOG.error(e)
+            done = False
+        if not done:
             LOG.error(f"'{action}' as {user.pw_name} failed")
-        return result.returncode == 0
+        return done
 
     def handle_reset_register(self, message: Message):
         if not message.data.get("skill_id"):
@@ -215,8 +265,9 @@ class SystemEventsPlugin(PHALPlugin):
         user = self._target_user()
         if user is None:
             wipe_user_files(message.data)
-        elif user:
-            self._run_as(user, "wipe", message.data)
+        elif user is False or not self._run_as(user, "wipe", message.data):
+            LOG.error("Factory reset stopped: the user's files are not wiped")
+            return
 
         LOG.debug("Data reset completed")
 
@@ -327,6 +378,10 @@ class SystemEventsPlugin(PHALPlugin):
 
     def handle_configure_language_request(self, message: Message):
         language_code = message.data.get('language_code', "en_US")
+        if not isinstance(language_code, str) or \
+                not LANGUAGE_TAG.fullmatch(language_code):
+            LOG.warning("Ignoring a language code that is not a language tag")
+            return
         user = self._target_user()
         if user is False:
             return
@@ -335,6 +390,7 @@ class SystemEventsPlugin(PHALPlugin):
         if not user:
             write_user_language(language_code)
 
+        language_code = language_code.split(".")[0].split("@")[0]
         language_code = language_code.lower().replace("_", "-")
         set_default_lang(language_code)
         # tell the Configuration objects on the bus
