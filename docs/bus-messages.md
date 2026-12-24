@@ -55,6 +55,9 @@ Use it to send a request or to react to a result.
 The plugin sends `system.ssh.enabled` and `system.ssh.disabled` also when `systemctl` fails.
 To know the state, send `system.ssh.status`.
 
+A language change also sends `configuration.patch`.
+See [System language](#system-language).
+
 ## System language
 
 The `system.configure.language` handler does these steps:
@@ -62,7 +65,8 @@ The `system.configure.language` handler does these steps:
 1. It replaces the content of `$HOME/.bash_profile` with one line that sets `LANG`.
 2. It changes `language_code` to lower case and `_` to `-`, for example `en_US` to `en-us`.
 3. It writes that value as `lang` in the user configuration of the process.
-4. It sends `system.configure.language.complete`.
+4. It sends `configuration.patch` with `{"config": {"lang": "<value>"}}`. A service that listens for this message applies the change.
+5. It sends `system.configure.language.complete`.
 
 ## GUI
 

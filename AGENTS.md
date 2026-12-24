@@ -23,7 +23,7 @@ uvx ruff@0.15.22 check .          # .github/workflows/lint.yml, reports only
 python3 docs/check_examples.py    # docs tables against the source
 ```
 
-`build-tests.yml` also builds the package with `uv build` and tests the installed wheel.
+`build-tests.yml` also builds the package with `uv build` and installs the wheel. The tests import the source tree, because `test/__init__.py` makes pytest put the repository root first on the import path.
 
 ## Rules
 
