@@ -40,7 +40,7 @@ As an admin plugin (root), the plugin restarts the user service of `core_service
 
 ### Acting for a user as root
 
-As an admin plugin, the plugin runs with root's folders. When `core_service_user` names another user, a factory reset and a language change (`system.configure.language`) act on that user's config, data, cache and state folders, in the XDG default places below the home. XDG folders that the user moved are not touched. They run in a child process with the uid, gid and groups of that user. An unknown user name leaves all files in place and logs an error. A factory reset that cannot wipe the user's files stops there, with no hardware reset, script or reboot. A language change replaces only the `LANG` line of `~/.bash_profile`, and the language code is checked. Without the key, both act on the folders of the process.
+As an admin plugin, the plugin runs with root's folders. When `core_service_user` names another user, a factory reset and a language change (`system.configure.language`) act on that user's config, data, cache and state folders, in the XDG default places below the home. XDG folders that the user moved are not touched. They run in a child process with the uid, gid and groups of that user. An unknown user name leaves all files in place and logs an error. A factory reset that cannot wipe all files stops there, with no hardware reset, script or reboot. A language change replaces only the `LANG` line of the login file that bash reads, the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile`, and creates `~/.profile` when there is none. The language code is checked. Without the key, both act on the folders of the process.
 
 ## Usage
 

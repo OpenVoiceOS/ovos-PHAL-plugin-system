@@ -40,26 +40,31 @@ def wipe_user_files(data: dict) -> bool:
     """
     failed = []
 
+    # what is not there is not a failure; what cannot be seen or removed is
     def rmtree(path):
-        shutil.rmtree(path, onerror=lambda _, name, __: failed.append(name))
+        def onerror(_, name, exc_info):
+            if not issubclass(exc_info[0], FileNotFoundError):
+                failed.append(name)
+
+        shutil.rmtree(path, onerror=onerror)
 
     def remove(path):
         try:
             os.remove(path)
+        except FileNotFoundError:
+            pass
         except OSError:
             failed.append(path)
 
     wipe_cache = data.get("wipe_cache", True)
     if wipe_cache:
         p = f"{xdg_cache_home()}/{get_xdg_base()}"
-        if os.path.isdir(p):
-            rmtree(p)
+        rmtree(p)
 
     wipe_data = data.get("wipe_data", True)
     if wipe_data:
         p = f"{xdg_data_home()}/{get_xdg_base()}"
-        if os.path.isdir(p):
-            rmtree(p)
+        rmtree(p)
 
         # misc json databases from offline/personal backend
         for j in ["ovos_device_info",
@@ -70,20 +75,17 @@ def wipe_user_files(data: dict) -> bool:
                   "ovos_preferences",
                   "ovos_skills_meta"]:
             p = JsonStorageXDG(j).path
-            if os.path.isfile(p):
-                remove(p)
+            remove(p)
         for j in ["ovos_metrics",
                   "ovos_utterances",
                   "ovos_wakewords"]:
             p = JsonDatabaseXDG(j).db.path
-            if os.path.isfile(p):
-                remove(p)
+            remove(p)
 
     wipe_logs = data.get("wipe_logs", True)
     if wipe_logs:
         p = f"{xdg_state_home()}/{get_xdg_base()}"
-        if os.path.isdir(p):
-            rmtree(p)
+        rmtree(p)
 
     wipe_cfg = data.get("wipe_configs", True)
     if wipe_cfg:
@@ -92,16 +94,12 @@ def wipe_user_files(data: dict) -> bool:
         # so we reproduce its definition locally instead of importing it
         old_user_config = join(expanduser('~'), '.' + get_xdg_base(),
                                get_config_filename())
-        if os.path.isfile(old_user_config):
-            remove(old_user_config)
-        if os.path.isfile(USER_CONFIG):
-            remove(USER_CONFIG)
+        remove(old_user_config)
+        remove(USER_CONFIG)
         # runtime changes OVOS itself made at runtime (ovos-config#194)
-        if os.path.isfile(ASSISTANT_CONFIG):
-            remove(ASSISTANT_CONFIG)
+        remove(ASSISTANT_CONFIG)
         # stale remote config cache from the deprecated web_cache stack
-        if os.path.isfile(WEB_CONFIG_CACHE):
-            remove(WEB_CONFIG_CACHE)
+        remove(WEB_CONFIG_CACHE)
 
     if failed:
         LOG.error(f"Could not delete: {', '.join(failed)}")
@@ -111,9 +109,13 @@ def wipe_user_files(data: dict) -> bool:
 def write_user_language(language_code: str) -> bool:
     """Set the language of the user this process is.
 
-    Only the LANG line of the profile changes.
+    Only the LANG line of the login file changes. That file is the first of
+    these that bash reads: a new one before .profile would hide it.
     """
-    path = f"{os.environ['HOME']}/.bash_profile"
+    home = os.environ["HOME"]
+    path = next((p for p in (join(home, ".bash_profile"),
+                             join(home, ".bash_login")) if os.path.exists(p)),
+                join(home, ".profile"))
     lines = []
     if os.path.isfile(path):
         with open(path, errors="surrogateescape") as profile:
@@ -264,8 +266,10 @@ class SystemEventsPlugin(PHALPlugin):
 
         user = self._target_user()
         if user is None:
-            wipe_user_files(message.data)
-        elif user is False or not self._run_as(user, "wipe", message.data):
+            wiped = wipe_user_files(message.data)
+        else:
+            wiped = bool(user) and self._run_as(user, "wipe", message.data)
+        if not wiped:
             LOG.error("Factory reset stopped: the user's files are not wiped")
             return
 
