@@ -1,0 +1,18 @@
+name: Root identity test
+
+on:
+  pull_request:
+    branches: [dev, master, main]
+  workflow_dispatch:
+
+jobs:
+  root_identity:
+    runs-on: ubuntu-latest
+    container: python:3.12
+    steps:
+      - uses: actions/checkout@v4
+      - run: useradd --create-home alice
+      - run: pip install --pre . pytest
+      - run: python -m pytest test/test_root_identity.py -v
+        env:
+          PHAL_TEST_USER: alice
