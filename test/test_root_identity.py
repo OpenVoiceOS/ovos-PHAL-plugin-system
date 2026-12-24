@@ -22,6 +22,7 @@ class TestRealIdentity(unittest.TestCase):
         self.assertEqual(os.geteuid(), 0)
         self.user = pwd.getpwnam(USER)
         self.profile = join(self.user.pw_dir, ".bash_profile")
+        self.login_file = join(self.user.pw_dir, ".profile")
         self.config = join(self.user.pw_dir, ".config", "mycroft",
                            "mycroft.conf")
         for path in (self.profile, self.config):
@@ -42,7 +43,7 @@ class TestRealIdentity(unittest.TestCase):
     def test_new_files_belong_to_the_user_and_the_reset_removes_them(self):
         self.assertIn("system.configure.language.complete",
                       self.set_language())
-        for path in (self.profile, self.config):
+        for path in (self.login_file, self.config):
             self.assertEqual(os.stat(path).st_uid, self.user.pw_uid, path)
         self.plugin.handle_factory_reset_request(Message("x", {
             "reset_hardware": False, "script": False, "reboot": False}))
@@ -55,7 +56,8 @@ class TestRealIdentity(unittest.TestCase):
         self.addCleanup(os.remove, target)
         os.symlink(target, self.profile)
         self.addCleanup(os.remove, self.profile)
-        self.assertEqual(self.set_language(), [])
+        # as bash does, a file the user cannot read is passed over
+        self.set_language()
         with open(target) as f:
             self.assertEqual(f.read(), "keep")
 
