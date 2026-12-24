@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: useradd --create-home alice
-      - run: pip install . pytest
+      - run: pip install --pre . pytest
       - run: python -m pytest test/test_root_identity.py -v
         env:
           PHAL_TEST_USER: alice
