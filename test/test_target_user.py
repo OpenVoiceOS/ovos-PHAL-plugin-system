@@ -115,6 +115,46 @@ class TestFactoryResetForUser(TargetUserCase):
         self.assertTrue(exists(root_file))
 
 
+class TestFailedReset(TargetUserCase):
+    """A reset that left files ends before the hardware reset and the reboot."""
+
+    def request(self, **patches):
+        self.plugin.factory_reset_plugs = ["plug"]
+        data = {"script": False, "reboot": True}
+        with patch(f"{MOD}.os.geteuid", return_value=0), \
+                patch("pwd.getpwnam", **patches.get("user", {
+                    "return_value": self.user})), \
+                patch(f"{MOD}.os.getgrouplist", return_value=[4343]), \
+                patch(f"{MOD}.Event") as event, \
+                patch(f"{MOD}.subprocess.run", **patches.get("run", {})):
+            self.plugin.handle_factory_reset_request(Message("x", data))
+        event.assert_not_called()
+        sent = [m.msg_type for m in self.emitted()]
+        self.assertNotIn("system.reboot", sent)
+        self.assertNotIn("system.factory.reset.phal", sent)
+
+    def test_unknown_user(self):
+        self.request(user={"side_effect": KeyError})
+
+    def test_failed_child(self):
+        self.request(run={"return_value": MagicMock(returncode=1)})
+
+    def test_child_that_does_not_end(self):
+        self.request(run={"side_effect": subprocess.TimeoutExpired("x", 1)})
+
+    @unittest.skipIf(os.geteuid() == 0, "root can delete any file")
+    def test_a_file_the_child_cannot_delete_is_a_failure(self):
+        folder = join(self.home, ".cache", "mycroft", "locked")
+        touch(join(folder, "a"))
+        os.chmod(folder, 0o500)
+        self.addCleanup(os.chmod, folder, 0o700)
+        self.plugin.factory_reset_plugs = []
+        self.as_root(self.plugin.handle_factory_reset_request,
+                     {"script": False, "reboot": True})
+        self.assertNotIn("system.reboot",
+                         [m.msg_type for m in self.emitted()])
+
+
 class TestLanguageForUser(TargetUserCase):
     def test_changes_the_language_of_the_user(self):
         root_existed = exists(mod.USER_CONFIG)
@@ -130,6 +170,33 @@ class TestLanguageForUser(TargetUserCase):
                          {"config": {"lang": "pt-pt"}})
         self.assertEqual(sent["system.configure.language.complete"],
                          {"lang": "pt-pt"})
+
+    def test_other_lines_of_the_profile_stay(self):
+        profile = touch(join(self.home, ".bash_profile"),
+                        "PATH=$PATH:~/bin\nexport LANG=en_US\n. ~/.bashrc")
+        self.as_root(self.plugin.handle_configure_language_request,
+                     {"language_code": "pt_PT.UTF-8"})
+        with open(profile) as f:
+            self.assertEqual(
+                f.read(),
+                "PATH=$PATH:~/bin\nexport LANG=pt_PT.UTF-8\n. ~/.bashrc")
+        with open(join(self.home, CONFIGS[0])) as f:
+            self.assertEqual(json.load(f)["lang"], "pt-pt")
+
+    def test_a_profile_without_a_language_line_gets_one(self):
+        profile = touch(join(self.home, ".bash_profile"), "alias ll='ls -l'")
+        self.as_root(self.plugin.handle_configure_language_request,
+                     {"language_code": "gl_ES"})
+        with open(profile) as f:
+            self.assertEqual(f.read(),
+                             "alias ll='ls -l'\nexport LANG=gl_ES\n")
+
+    def test_what_is_not_a_language_tag_is_refused(self):
+        self.as_root(self.plugin.handle_configure_language_request,
+                     {"language_code": "not a language"})
+        self.assertEqual(self.children, [])
+        self.assertEqual(self.emitted(), [])
+        self.assertFalse(exists(join(self.home, ".bash_profile")))
 
     def test_a_failed_child_is_not_reported_complete(self):
         with patch(f"{MOD}.os.geteuid", return_value=0), \
