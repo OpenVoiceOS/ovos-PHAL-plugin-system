@@ -1,65 +1,94 @@
 # ovos-PHAL-plugin-system
+<!-- agent-hint
+covers: what the plugin does, install, configuration keys, one bus example
+source: ovos_PHAL_plugin_system/__init__.py, pyproject.toml
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/index.md
+-->
 
-This PHAL plugin gives OpenVoiceOS commands to control the host system. It handles NTP sync, SSH, reboot, shutdown, factory reset, and language configuration through bus events. The plugin does not yet define a dbus interface.
+This [OpenVoiceOS](https://github.com/OpenVoiceOS) PHAL plugin runs host operations when a message on the messagebus asks for them.
+The operations are reboot, shutdown, SSH on or off, system language, core service restart and factory reset.
 
 ## Install
 
 ```bash
-pip install ovos-PHAL-plugin-system
+uv pip install --prerelease=allow ovos-PHAL-plugin-system
 ```
 
-## Config
+Use `--prerelease=allow`, because `core_service_user`, the `system.mycroft.service.restart.failed` message and the removal of `runtime.conf` on factory reset are in prerelease versions only.
 
-This plugin can run as an admin plugin. An admin plugin runs as root. To enable it, add this to `mycroft.conf`:
+Install the package in the environment of the service that loads it, then restart that service.
+[ovos-PHAL](https://github.com/OpenVoiceOS/ovos-PHAL) has the two services: `ovos_PHAL` runs as a user, and `ovos_PHAL_admin` runs as root.
+The SSH, reboot, shutdown and restart operations use `systemctl`.
 
-```javascript
+## Configuration
+
+`ovos_PHAL` loads the plugin without configuration.
+To run it as root in `ovos_PHAL_admin`, put this block in `/etc/mycroft/mycroft.conf`:
+
+```json
 {
-"PHAL": {
+  "PHAL": {
     "admin": {
-        "ovos-PHAL-plugin-system": {"enabled": true}
+      "ovos-PHAL-plugin-system": {
+        "enabled": true,
+        "core_service": "ovos.service",
+        "core_service_user": "ovos"
+      }
     }
-}
+  }
 }
 ```
 
-If you omit this config, the plugin runs as the regular user. In that case, you need a polkit policy that allows `systemctl` without `sudo`. This policy is not yet implemented.
+In user mode, the same keys go under `PHAL.ovos-PHAL-plugin-system`.
+Name the plugin in only one of the two sections.
+[Configuration and run modes](docs/configuration.md) gives the reason.
 
-### Restarting the core service
+| Key | Default | Effect |
+|---|---|---|
+| `core_service` | `ovos.service` | The systemd service that `system.mycroft.service.restart` restarts. |
+| `core_service_user` | not set | The user who owns `core_service`, for the admin plugin. When not set, the plugin uses `SUDO_USER`. |
+| `ssh_service` | `sshd.service` | The systemd service that the SSH messages control. |
+| `reboot_script` | not set | A script that runs in place of `systemctl reboot -i`. |
+| `shutdown_script` | not set | A script that runs in place of `systemctl poweroff -i`. |
+| `reset_script` | not set | A script that runs during a factory reset. |
+| `use_external_factory_reset` | not set | `true` sends the reset script to ovos-shell. When not set, the plugin does this if an `ovos-shell` process runs. |
+| `sudo` | `true` | The plugin reads this key and does not use it. |
 
-The `system.mycroft.service.restart` event restarts the service in `core_service` (default `ovos.service`). Set these keys in the plugin config:
+## Before you use it
 
-```javascript
-{"PHAL": {"admin": {"ovos-PHAL-plugin-system": {
-    "enabled": true,
-    "core_service": "hivemind-satellite.service",
-    "core_service_user": "ovos"
-}}}}
-```
+> **Warning:** each client of the messagebus can send these messages. Keep the messagebus on localhost.
 
-As an admin plugin (root), the plugin restarts the user service of `core_service_user` with `systemctl --user --machine=<user>@.host restart <service>`. If you omit the key, the plugin uses `SUDO_USER`. If the user service restart fails, the plugin tries a system service of the same name. If both fail, the plugin emits `system.mycroft.service.restart.failed` and shows a "Restart failed" message in the GUI. As a regular user, the plugin restarts the user service of the current user.
+- A `system.factory.reset` message with no data deletes the configuration, data, cache and logs, and then reboots the device.
+- A `system.configure.language` message replaces the content of `$HOME/.bash_profile`.
 
-## Usage
+## Example
 
-The plugin listens for these bus events and reacts to each one:
+This script asks the plugin if the SSH service is active.
+Run it on a device where the messagebus and PHAL run.
 
 ```python
-self.bus.on("system.ntp.sync", self.handle_ntp_sync_request)
-self.bus.on("system.ssh.status", self.handle_ssh_status)
-self.bus.on("system.ssh.enable", self.handle_ssh_enable_request)
-self.bus.on("system.ssh.disable", self.handle_ssh_disable_request)
-self.bus.on("system.reboot", self.handle_reboot_request)
-self.bus.on("system.shutdown", self.handle_shutdown_request)
-self.bus.on("system.factory.reset", self.handle_factory_reset_request)
-self.bus.on("system.factory.reset.register", self.handle_reset_register)
-self.bus.on("system.configure.language", self.handle_configure_language_request)
-self.bus.on("system.mycroft.service.restart", self.handle_mycroft_restart_request)
+from ovos_bus_client import MessageBusClient
+from ovos_bus_client.message import Message
+
+bus = MessageBusClient()
+bus.run_in_thread()
+reply = bus.wait_for_response(Message("system.ssh.status"))
+if reply:
+    print(reply.data["enabled"])  # True when the SSH service is active
+bus.close()
 ```
 
-## Related projects
+## Documentation
 
-- [OpenVoiceOS/ovos-PHAL](https://github.com/OpenVoiceOS/ovos-PHAL): the hardware abstraction layer that loads this plugin
-- [OpenVoiceOS/ovos-plugin-manager](https://github.com/OpenVoiceOS/ovos-plugin-manager): plugin loader and admin plugin support
+| Page | What you get there |
+|---|---|
+| [Configuration and run modes](docs/configuration.md) | User mode, admin mode, permissions, core service restart, limits |
+| [Bus messages](docs/bus-messages.md) | Each message that the plugin receives or sends, with its data |
+| [Factory reset](docs/factory-reset.md) | The steps, the files that go away, and how a plugin takes part |
+| [PHAL in the OVOS technical manual](https://openvoiceos.github.io/beta-technical-manual/phal/) | The PHAL services, their loading rules and their security model |
 
 ## License
 
-Apache-2.0
+[Apache-2.0](LICENSE)
