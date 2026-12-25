@@ -1,39 +1,94 @@
-# ovos-PHAL-plugin - system
+# ovos-PHAL-plugin-system
+<!-- agent-hint
+covers: what the plugin does, install, configuration keys, one bus example
+source: ovos_PHAL_plugin_system/__init__.py, pyproject.toml
+generated: no
+verify: python3 docs/check_examples.py
+see: docs/index.md
+-->
 
-Provides system specific commands to OVOS.
-The dbus interface for this plugin is not yet established.
+This [OpenVoiceOS](https://github.com/OpenVoiceOS) PHAL plugin runs host operations when a message on the messagebus asks for them.
+The operations are reboot, shutdown, SSH on or off, system language, core service restart and factory reset.
 
-# Install
+## Install
 
-`pip install ovos-PHAL-plugin-system`
+```bash
+uv pip install --prerelease=allow ovos-PHAL-plugin-system
+```
 
-# Config
+Use `--prerelease=allow`, because `core_service_user`, the `system.mycroft.service.restart.failed` message and the removal of `runtime.conf` on factory reset are in prerelease versions only.
 
-This plugin is a Admin plugin, it needs to run as root and to be explicitly enabled in mycroft.conf
+Install the package in the environment of the service that loads it, then restart that service.
+[ovos-PHAL](https://github.com/OpenVoiceOS/ovos-PHAL) has the two services: `ovos_PHAL` runs as a user, and `ovos_PHAL_admin` runs as root.
+The SSH, reboot, shutdown and restart operations use `systemctl`.
 
-```javascript
+## Configuration
+
+`ovos_PHAL` loads the plugin without configuration.
+To run it as root in `ovos_PHAL_admin`, put this block in `/etc/mycroft/mycroft.conf`:
+
+```json
 {
-"PHAL": {
+  "PHAL": {
     "admin": {
-        "ovos-PHAL-plugin-system": {"enabled": true}
+      "ovos-PHAL-plugin-system": {
+        "enabled": true,
+        "core_service": "ovos.service",
+        "core_service_user": "ovos"
+      }
     }
-}
+  }
 }
 ```
-if not enabled (omit config above) it will be run as the regular user, you need to ensure [polkit policy](#) is set to allow usage of systemctl without sudo.  Not yet implemented
 
+In user mode, the same keys go under `PHAL.ovos-PHAL-plugin-system`.
+Name the plugin in only one of the two sections.
+[Configuration and run modes](docs/configuration.md) gives the reason.
 
-handle bus events to interact with the OS
+| Key | Default | Effect |
+|---|---|---|
+| `core_service` | `ovos.service` | The systemd service that `system.mycroft.service.restart` restarts. |
+| `core_service_user` | not set | The user who owns `core_service`, for the admin plugin. When not set, the plugin uses `SUDO_USER`. |
+| `ssh_service` | `sshd.service` | The systemd service that the SSH messages control. |
+| `reboot_script` | not set | A script that runs in place of `systemctl reboot -i`. |
+| `shutdown_script` | not set | A script that runs in place of `systemctl poweroff -i`. |
+| `reset_script` | not set | A script that runs during a factory reset. |
+| `use_external_factory_reset` | not set | `true` sends the reset script to ovos-shell. When not set, the plugin does this if an `ovos-shell` process runs. |
+| `sudo` | `true` | The plugin reads this key and does not use it. |
+
+## Before you use it
+
+> **Warning:** each client of the messagebus can send these messages. Keep the messagebus on localhost.
+
+- A `system.factory.reset` message with no data deletes the configuration, data, cache and logs, and then reboots the device.
+- A `system.configure.language` message replaces the content of `$HOME/.bash_profile`.
+
+## Example
+
+This script asks the plugin if the SSH service is active.
+Run it on a device where the messagebus and PHAL run.
 
 ```python
-self.bus.on("system.ntp.sync", self.handle_ntp_sync_request)
-self.bus.on("system.ssh.status", self.handle_ssh_status)
-self.bus.on("system.ssh.enable", self.handle_ssh_enable_request)
-self.bus.on("system.ssh.disable", self.handle_ssh_disable_request)
-self.bus.on("system.reboot", self.handle_reboot_request)
-self.bus.on("system.shutdown", self.handle_shutdown_request)
-self.bus.on("system.factory.reset", self.handle_factory_reset_request)
-self.bus.on("system.factory.reset.register", self.handle_reset_register)
-self.bus.on("system.configure.language", self.handle_configure_language_request)
-self.bus.on("system.mycroft.service.restart", self.handle_mycroft_restart_request)
+from ovos_bus_client import MessageBusClient
+from ovos_bus_client.message import Message
+
+bus = MessageBusClient()
+bus.run_in_thread()
+reply = bus.wait_for_response(Message("system.ssh.status"))
+if reply:
+    print(reply.data["enabled"])  # True when the SSH service is active
+bus.close()
 ```
+
+## Documentation
+
+| Page | What you get there |
+|---|---|
+| [Configuration and run modes](docs/configuration.md) | User mode, admin mode, permissions, core service restart, limits |
+| [Bus messages](docs/bus-messages.md) | Each message that the plugin receives or sends, with its data |
+| [Factory reset](docs/factory-reset.md) | The steps, the files that go away, and how a plugin takes part |
+| [PHAL in the OVOS technical manual](https://openvoiceos.github.io/beta-technical-manual/phal/) | The PHAL services, their loading rules and their security model |
+
+## License
+
+[Apache-2.0](LICENSE)

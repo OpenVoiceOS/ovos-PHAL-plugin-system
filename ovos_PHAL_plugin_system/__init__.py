@@ -1,7 +1,7 @@
 import os
 import shutil
 import subprocess
-from os.path import dirname, join
+from os.path import dirname, join, expanduser
 from threading import Event
 
 from json_database import JsonStorageXDG, JsonDatabaseXDG
@@ -9,8 +9,8 @@ from ovos_bus_client.apis.gui import GUIInterface
 from ovos_bus_client.message import Message
 from ovos_config.config import Configuration, update_mycroft_config
 from ovos_config.locale import set_default_lang
-from ovos_config.locations import OLD_USER_CONFIG, USER_CONFIG, WEB_CONFIG_CACHE
-from ovos_config.meta import get_xdg_base
+from ovos_config.locations import ASSISTANT_CONFIG, USER_CONFIG, WEB_CONFIG_CACHE
+from ovos_config.meta import get_xdg_base, get_config_filename
 from ovos_plugin_manager.phal import AdminPlugin, PHALPlugin
 from ovos_plugin_manager.templates.phal import PHALValidator, AdminValidator
 from ovos_utils import classproperty
@@ -145,10 +145,19 @@ class SystemEventsPlugin(PHALPlugin):
 
         wipe_cfg = message.data.get("wipe_configs", True)
         if wipe_cfg:
-            if os.path.isfile(OLD_USER_CONFIG):
-                os.remove(OLD_USER_CONFIG)
+            # pre-XDG config location, kept for devices upgraded from old
+            # releases; ovos_config.locations.OLD_USER_CONFIG is deprecated
+            # so we reproduce its definition locally instead of importing it
+            old_user_config = join(expanduser('~'), '.' + get_xdg_base(),
+                                   get_config_filename())
+            if os.path.isfile(old_user_config):
+                os.remove(old_user_config)
             if os.path.isfile(USER_CONFIG):
                 os.remove(USER_CONFIG)
+            # runtime changes OVOS itself made at runtime (ovos-config#194)
+            if os.path.isfile(ASSISTANT_CONFIG):
+                os.remove(ASSISTANT_CONFIG)
+            # stale remote config cache from the deprecated web_cache stack
             if os.path.isfile(WEB_CONFIG_CACHE):
                 os.remove(WEB_CONFIG_CACHE)
 
@@ -284,18 +293,51 @@ class SystemEventsPlugin(PHALPlugin):
                                             override_animations=True,
                                             override_idle=True)
 
+    def _restart_user_service_as_root(self, service: str) -> bool:
+        """Restart a user service from a root process.
+
+        Root has no user session bus, so the command targets the user
+        manager of `core_service_user` (or SUDO_USER) through machinectl-style
+        addressing. Falls back to a system service of the same name.
+        """
+        user = self.config.get("core_service_user") or \
+            os.environ.get("SUDO_USER")
+        if user:
+            cmd = ["systemctl", "--user", f"--machine={user}@.host",
+                   "restart", service]
+            if subprocess.run(cmd).returncode == 0:
+                return True
+            LOG.error(f"Could not restart user service {service} of {user}")
+        else:
+            LOG.error("Running as root without `core_service_user` in the "
+                      "plugin config: cannot find the user that owns "
+                      f"{service}")
+        return subprocess.run(["systemctl", "restart", service]).returncode == 0
+
     def handle_mycroft_restart_request(self, message: Message):
         service = self.core_service_name
         self.bus.emit(message.forward("system.mycroft.service.restart.start", message.data))
-        # TODO - clean up this mess
-        try:
-            restart_service(service, sudo=False, user=True)
-        except:
+        restarted = False
+        if os.geteuid() == 0:
+            restarted = self._restart_user_service_as_root(service)
+        else:
+            # TODO - clean up this mess
             try:
-                restart_service(service, sudo=True, user=False)
-            except:
-                LOG.error("No mycroft or ovos service installed")
-                return False
+                restart_service(service, sudo=False, user=True)
+                restarted = True
+            except Exception:
+                try:
+                    restart_service(service, sudo=True, user=False)
+                    restarted = True
+                except Exception:
+                    pass
+        if not restarted:
+            LOG.error(f"Failed to restart {service}")
+            if message.data.get("display", True):
+                self.gui.show_status_animation("Restart failed", False)
+            self.bus.emit(message.forward("system.mycroft.service.restart.failed",
+                                          {"service": service}))
+        return restarted
 
     def handle_ssh_status(self, message: Message):
         """
