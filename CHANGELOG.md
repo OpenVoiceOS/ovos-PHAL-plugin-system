@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.10a2](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/tree/1.3.10a2) (2026-12-25)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/compare/1.3.10a1...1.3.10a2)
+
+**Merged pull requests:**
+
+- docs: rewrite the README and add a docs folder [\#84](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/pull/84) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.3.10a1](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/tree/1.3.10a1) (2026-12-22)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/compare/1.3.9a2...1.3.10a1)
