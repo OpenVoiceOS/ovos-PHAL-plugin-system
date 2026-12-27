@@ -1,0 +1,10 @@
+{
+  "clock_synced": "时钟已同步",
+  "ssh_enabled": "SSH 已启用",
+  "ssh_disabled": "SSH 已禁用",
+  "rebooting": "正在重启",
+  "shutting_down": "正在关机",
+  "language_changed": "语言已更改为 {language}",
+  "restarting": "正在重启服务",
+  "restart_failed": "服务重启失败"
+}

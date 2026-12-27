@@ -33,3 +33,6 @@ version = {attr = "ovos_PHAL_plugin_system.version.__version__"}
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["ovos_PHAL_plugin_system*"]
+
+[tool.setuptools.package-data]
+ovos_PHAL_plugin_system = ["locale/*.json"]
