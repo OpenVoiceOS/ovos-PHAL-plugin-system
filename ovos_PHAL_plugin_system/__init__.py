@@ -1,6 +1,9 @@
+import json
 import os
 import shutil
 import subprocess
+from functools import cache
+from importlib.resources import files
 from os.path import dirname, join, expanduser
 from threading import Event
 
@@ -19,6 +22,23 @@ from ovos_utils.process_utils import RuntimeRequirements
 from ovos_utils.system import is_process_running, check_service_active, \
     restart_service
 from ovos_utils.xdg_utils import xdg_state_home, xdg_cache_home, xdg_data_home
+
+
+@cache
+def _gui_catalogs():
+    """Load only bundled translations, independently of the configured locale."""
+    return {entry.name.removesuffix(".json"): json.loads(entry.read_text(encoding="utf-8"))
+            for entry in files(__package__).joinpath("locale").iterdir()
+            if entry.name.endswith(".json")}
+
+
+def _gui_text(key, lang=None):
+    catalogs = _gui_catalogs()
+    locale = (lang or Configuration().get("lang") or "en").lower().replace("_", "-")
+    for candidate in (locale, locale.split("-")[0], "en"):
+        if key in catalogs.get(candidate, {}):
+            return catalogs[candidate][key]
+    return key
 
 
 class SystemEventsValidator(PHALValidator):
@@ -205,7 +225,7 @@ class SystemEventsPlugin(PHALPlugin):
 
     def handle_clock_sync(self, message: Message):
         if message.data.get("display", True):
-            self.gui.show_status_animation("Clock Synchronized", True)
+            self.gui.show_status_animation(_gui_text("clock_synced"), True)
 
     def handle_ssh_enable_request(self, message: Message):
         subprocess.call(f"systemctl enable {self.ssh_service}", shell=True)
@@ -214,7 +234,7 @@ class SystemEventsPlugin(PHALPlugin):
 
     def handle_ssh_enabled(self, message: Message):
         if message.data.get("display", True):
-            self.gui.show_status_animation("SSH Enabled", True)
+            self.gui.show_status_animation(_gui_text("ssh_enabled"), True)
 
     def handle_ssh_disable_request(self, message: Message):
         subprocess.call(f"systemctl stop {self.ssh_service}", shell=True)
@@ -224,14 +244,14 @@ class SystemEventsPlugin(PHALPlugin):
     def handle_ssh_disabled(self, message: Message):
         # ovos-shell does not want to display
         if message.data.get("display", True):
-            self.gui.show_status_animation("SSH Disabled", False)
+            self.gui.show_status_animation(_gui_text("ssh_disabled"), False)
 
     def handle_rebooting(self, message: Message):
         """
         reboot has started
         """
         if message.data.get("display", True):
-            self.gui.show_loading_animation("Rebooting",
+            self.gui.show_loading_animation(_gui_text("rebooting"),
                                             override_animations=True,
                                             override_idle=True)
 
@@ -252,7 +272,7 @@ class SystemEventsPlugin(PHALPlugin):
         shutdown has started
         """
         if message.data.get("display", True):
-            self.gui.show_loading_animation("Shutting Down",
+            self.gui.show_loading_animation(_gui_text("shutting_down"),
                                             override_animations=True,
                                             override_idle=True)
 
@@ -282,14 +302,15 @@ class SystemEventsPlugin(PHALPlugin):
         # it is usually part of other groups of actions that may
         # provide their own UI
         if message.data.get("display", False):
-            self.gui.show_status_animation(f"Language changed to {language_code}", True)
+            text = _gui_text("language_changed", language_code)
+            self.gui.show_status_animation(text.format(language=language_code), True)
 
         self.bus.emit(Message('system.configure.language.complete',
                               {"lang": language_code}))
 
     def handle_mycroft_restarting(self, message: Message):
         if message.data.get("display", True):
-            self.gui.show_loading_animation("Restarting",
+            self.gui.show_loading_animation(_gui_text("restarting"),
                                             override_animations=True,
                                             override_idle=True)
 
@@ -334,7 +355,7 @@ class SystemEventsPlugin(PHALPlugin):
         if not restarted:
             LOG.error(f"Failed to restart {service}")
             if message.data.get("display", True):
-                self.gui.show_status_animation("Restart failed", False)
+                self.gui.show_status_animation(_gui_text("restart_failed"), False)
             self.bus.emit(message.forward("system.mycroft.service.restart.failed",
                                           {"service": service}))
         return restarted

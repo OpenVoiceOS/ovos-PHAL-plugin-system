@@ -1,0 +1,10 @@
+{
+  "clock_synced": "Clock Synchronized",
+  "ssh_enabled": "SSH Enabled",
+  "ssh_disabled": "SSH Disabled",
+  "rebooting": "Rebooting",
+  "shutting_down": "Shutting Down",
+  "language_changed": "Language changed to {language}",
+  "restarting": "Restarting",
+  "restart_failed": "Restart failed"
+}

@@ -84,9 +84,20 @@ When the file exists, the plugin runs it through the shell.
 When it does not exist, the plugin runs `systemctl`.
 [Factory reset](factory-reset.md#reset-script) tells you how `reset_script` runs.
 
+## GUI language
+
+The plugin looks up each message using the current OVOS `lang` setting.
+For example, `zh_CN` loads `locale/zh-cn.json`. If a message is missing,
+the plugin tries the base language and then English. The confirmation of
+a language change uses the newly selected language.
+
+To add a translation, copy `ovos_PHAL_plugin_system/locale/en.json` to a new
+file in the same folder. Use a lowercase language tag for the filename, such
+as `de.json` or `pt-br.json`. Translate the values and keep the `{language}`
+placeholder in `language_changed`.
+
 ## Limits
 
-- The GUI texts are in English only ([issue 50](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/issues/50)).
 - The plugin runs shell commands and does not use D-Bus, which matters in a container ([issue 33](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-system/issues/33)).
 
 ---
